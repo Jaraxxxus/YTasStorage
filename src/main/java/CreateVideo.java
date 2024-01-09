@@ -14,8 +14,6 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
 
 @Slf4j
 public class CreateVideo {
-
-
     public static void main(String[] args) {
         BasicConfigurator.configure();
         // time of the next frame
@@ -30,7 +28,7 @@ public class CreateVideo {
         final int height = Integer.parseInt(rb.getString("height"));
         final int rectSize = Integer.parseInt(rb.getString("rectSize"));
         final ImageGenerator imageGenerator = new ImageGenerator(width, height, rectSize);
-
+/*
         try {
             final IMediaWriter writer = ToolFactory.makeWriter("res.mov");
 
@@ -39,7 +37,7 @@ public class CreateVideo {
                     javax.swing.WindowConstants.EXIT_ON_CLOSE));
 
             writer.addVideoStream(videoStreamIndex, videoStreamId, width, height);
-            Encoder encoder = new Encoder(new File("C:\\Users\\Sazonov\\Downloads\\sd.txt"), imageGenerator.getFrameCapacity(), imageGenerator.getColorCount());
+            Encoder encoder = new Encoder(new File("C:\\Users\\Jaraxxxus\\IdeaProjects\\YT\\.txt"), imageGenerator.getFrameCapacity(), imageGenerator.getColorCount());
             while (encoder.hasNextFrame()) {
                 ArrayList<Integer> nums;
                 nums = encoder.getNextFrame();
@@ -52,5 +50,7 @@ public class CreateVideo {
         } catch (Throwable e) {
             log.error(e.getMessage(), e);
         }
+
+    */
     }
 }

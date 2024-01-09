@@ -11,7 +11,6 @@ import static java.util.concurrent.TimeUnit.MILLISECONDS;
 
 @Slf4j
 public class VideoCreator {
-
     final ResourceBundle rb = ResourceBundle.getBundle("config");
     final int width = Integer.parseInt(rb.getString("width"));
     final int height = Integer.parseInt(rb.getString("height"));
@@ -30,6 +29,7 @@ public class VideoCreator {
     }
 
     public void run() {
+        /*
         try {
             final IMediaWriter writer = ToolFactory.makeWriter("res.mov");
             writer.addListener(ToolFactory.makeViewer(
@@ -38,15 +38,14 @@ public class VideoCreator {
 
             writer.addVideoStream(videoStreamIndex, videoStreamId, width, height);
 
-            var nextFrameData = encoder.getNextFrame();
+            //var nextFrameData = encoder.getNextFrame();
             writer.encodeVideo(videoStreamIndex, imageGenerator.generateImage(nextFrameData), nextFrameTime, DEFAULT_TIME_UNIT);
             nextFrameTime += frameRate;
             writer.close();
         } catch (Exception ex) {
             throw new RuntimeException(ex);
         }
-
-
+*/
     }
 
 }

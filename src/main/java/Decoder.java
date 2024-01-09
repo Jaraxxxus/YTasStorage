@@ -3,9 +3,7 @@ import lombok.extern.slf4j.Slf4j;
 import javax.imageio.ImageIO;
 import java.awt.*;
 import java.awt.image.BufferedImage;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.IOException;
+import java.io.*;
 import java.util.*;
 
 @Slf4j
@@ -16,8 +14,6 @@ public class Decoder {
     private static int rectSize = 16;
 
     static {
-
-
         int key = 0;
         for (int r = 0; r <= 255; r += 10) {
             for (int g = 0; g <= 255; g += 10) {
@@ -113,5 +109,29 @@ public class Decoder {
             throw new IllegalArgumentException("problems with decoding");
         }
     }
+
+    public void decodeToFile(String outputFilePath, ArrayList<Integer> encodedData) throws IOException {
+        decodeMetadata(encodedData);
+
+        try (BufferedWriter writer = new BufferedWriter(new FileWriter(outputFilePath))) {
+            while (!encodedData.isEmpty()) {
+                int value1 = encodedData.remove(0);
+                int value2 = encodedData.remove(0);
+
+                int decodedValue = value1 * colorCount + value2;
+                if (decodedValue != -4) {
+                    writer.write(decodedValue);
+                } else {
+                    break;  // -4 indicates the end of encoded data
+                }
+            }
+        }
+    }
+
+    private void decodeMetadata(ArrayList<Integer> encodedData) {
+        // Implement decoding of metadata based on your encoding logic
+        // For example, you may have to skip the metadata information in encodedData
+    }
 }
+
 

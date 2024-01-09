@@ -9,16 +9,14 @@ import java.util.ArrayList;
 @Slf4j
 public class Encoder {
     private BufferedReader reader;
-    private final int capacity;
     private boolean isZiped, isLocked, isMetadataEncoded = false;
 
     private final File file;
     private final int colorCount;
     private boolean isClosed = false;
 
-    Encoder(File file, int capacity, int colorCount) {
+    Encoder(File file, int colorCount) {
         this.file = file;
-        this.capacity = capacity;
         this.colorCount = colorCount;
         if (file.exists() && !file.isDirectory()) {
             try {
@@ -45,15 +43,15 @@ public class Encoder {
         encodedMetadata.add(-1);
         encodedMetadata.add(-4);
         for (String string : metadata) {
-            for (var ch : string.toCharArray()){
+            for (var ch : string.toCharArray()) {
                 encodedMetadata.add(ch / colorCount);
                 encodedMetadata.add(ch % colorCount);
             }
             encodedMetadata.add(-4);
         }
-        encodedMetadata.add(isZiped?-1:-2);
+        encodedMetadata.add(isZiped ? -1 : -2);
         encodedMetadata.add(-4);
-        encodedMetadata.add(isLocked?-1:-2);
+        encodedMetadata.add(isLocked ? -1 : -2);
         encodedMetadata.add(-4);
         return encodedMetadata;
     }
@@ -62,29 +60,23 @@ public class Encoder {
         return !isClosed;
     }
 
-    public ArrayList<Integer> getNextFrame() throws IOException {
-
-        if (!isMetadataEncoded){
+    public ArrayList<Integer> getEncodedArray() throws IOException {
+        ArrayList<Integer> result = new ArrayList<>();
+        if (!isMetadataEncoded) {
             isMetadataEncoded = true;
-            return encodeMetadata();
+            result = encodeMetadata();
         }
 
-        ArrayList<Integer> result = new ArrayList<>(capacity);
         int c;
 
-        while (result.size() < capacity) {
-            c = reader.read();
-            if (c != -1) {
-                result.add(c / colorCount);
-                result.add(c % colorCount);
-            } else {
-                result.add(-4);
-                reader.close();
-                isClosed = true;
-                return result;
-            }
+        while ((c = reader.read()) != -1) {
+            result.add(c / colorCount);
+            result.add(c % colorCount);
         }
-        System.out.println("yoohooo");
+
+        reader.close();
+        isClosed = true;
+
         return result;
     }
 }
