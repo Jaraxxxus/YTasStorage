@@ -46,12 +46,15 @@ class VideoRoundTrip(unittest.TestCase):
             self.assertTrue(recovered == payload, "Restored file differs from the original")
             print(f"{duration:.3f} s, {len(recovered)} bytes, SHA-256 {hashlib.sha256(recovered).hexdigest()}")
 
-    def payload_flag(self, video):
-        frame = subprocess.run(
+    def first_frame(self, video):
+        return subprocess.run(
             ["ffmpeg", "-v", "error", "-i", str(video), "-frames:v", "1",
              "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"],
             check=True, capture_output=True, timeout=60,
         ).stdout
+
+    def payload_flag(self, video):
+        frame = self.first_frame(video)
         self.assertEqual(frame[:8], b"YTAS0002")
         return frame[8]
 
@@ -105,6 +108,73 @@ class VideoRoundTrip(unittest.TestCase):
                 check=True, timeout=60,
             )
             self.assertEqual(restored.read_bytes(), payload)
+
+    def test_protected_multiframe_file_requires_correct_password(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, video, second, restored = (
+                root / name for name in ("original", "video.mkv", "second.mkv", "restored")
+            )
+            payload = random.Random(123).randbytes(1024 * 1024)
+            source.write_bytes(payload)
+            cli = ["java", "-jar", str(self.jar)]
+            password = "длинный тестовый пароль\n"
+            for destination in (video, second):
+                subprocess.run(
+                    [*cli, "encode", str(source), str(destination), "--password-stdin"],
+                    input=password, encoding="utf-8", check=True, timeout=60,
+                )
+                self.assertEqual(self.payload_flag(destination), 3)
+            self.assertNotEqual(self.first_frame(video), self.first_frame(second))
+
+            missing = subprocess.run(
+                [*cli, "decode", str(video), str(restored)], stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("--password-stdin", missing.stderr)
+            self.assertFalse(restored.exists())
+
+            wrong = subprocess.run(
+                [*cli, "decode", str(video), str(restored), "--password-stdin"],
+                input="wrong password\n", encoding="utf-8", capture_output=True, timeout=60,
+            )
+            self.assertNotEqual(wrong.returncode, 0)
+            self.assertIn("Incorrect password", wrong.stderr)
+            self.assertFalse(restored.exists())
+            self.assertFalse(list(root.glob(".ytasstorage-*")))
+
+            subprocess.run(
+                [*cli, "decode", str(video), str(restored), "--password-stdin"],
+                input=password, encoding="utf-8", check=True, timeout=60,
+            )
+            self.assertTrue(restored.read_bytes() == payload)
+
+    def test_protected_directory_and_empty_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            empty = root / "empty"
+            empty.touch()
+            folder = root / "folder"
+            (folder / "empty subdirectory").mkdir(parents=True)
+            (folder / "text").write_text("secret", encoding="utf-8")
+            cli = ["java", "-jar", str(self.jar)]
+            for source in (empty, folder):
+                with self.subTest(source=source.name):
+                    video = root / (source.name + ".mkv")
+                    restored = root / (source.name + "-restored")
+                    for command, input_path, output_path in (
+                        ("encode", source, video), ("decode", video, restored)
+                    ):
+                        subprocess.run(
+                            [*cli, command, str(input_path), str(output_path), "--password-stdin"],
+                            input="test password\n", text=True, check=True, timeout=60,
+                        )
+                    if source.is_dir():
+                        self.assertTrue((restored / "empty subdirectory").is_dir())
+                        self.assertEqual((restored / "text").read_bytes(), b"secret")
+                    else:
+                        self.assertEqual(restored.read_bytes(), b"")
 
 
 if __name__ == "__main__":

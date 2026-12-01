@@ -21,6 +21,17 @@ For a single file, the encoder tests the first 64 KiB with DEFLATE. It tries ZIP
 
 The format requires the original pixel values. Uploading to YouTube or transcoding to a lossy codec can destroy the payload. The historical `test.mov` predates this archive format.
 
+## Password protection
+
+Use `--password` to enter and confirm a password without echo while encoding. The decoder prompts automatically for protected archives.
+
+```sh
+java -jar target/ytasstorage-1.0-SNAPSHOT.jar encode input-directory private.mkv --password
+java -jar target/ytasstorage-1.0-SNAPSHOT.jar decode private.mkv restored-directory
+```
+
+For automation, add `--password-stdin` and supply one UTF-8 line on standard input. A wrong password or damaged archive leaves no restored file or directory. Protection is applied after ZIP compression. It conceals file contents and directory entries. The video still reveals its stored size and that it is password-protected. Protected operations may stage unencrypted data in a temporary directory beside the output.
+
 ## Integration test
 
 With Python 3.9 or newer and `ffprobe` on your PATH, run:
@@ -30,10 +41,12 @@ mvn package
 python3 tests/roundtrip.py
 ```
 
-The tests cover raw binary data in a video longer than one second, ZIP compression of a single file, directory contents and empty subdirectories, and decoding version 1.
+The tests cover raw binary data in a video longer than one second, ZIP compression of a single file, directory contents and empty subdirectories, decoding version 1, and restoring password-protected files and directories.
 
 ## Archive format
 
-Each 256 × 256 frame stores one byte per pixel in row-major order. Version 2 starts with the eight ASCII bytes `YTAS0002` and one flag byte. The flag is 0 for a raw file, 1 for a ZIP containing a single member named `file`, and 2 for a directory ZIP. The flag is followed by an eight-byte big-endian signed payload length, the payload, and a 32-byte SHA-256 digest over the flag and payload. Zero bytes pad the final frame.
+Each 256 × 256 frame stores one byte per pixel in row-major order. Version 2 starts with the eight ASCII bytes `YTAS0002` and one flag byte. The flag is 0 for a raw file, 1 for a ZIP containing a single member named `file`, 2 for a directory ZIP, and 3 for a password-protected payload. The flag is followed by an eight-byte big-endian signed payload length, the payload, and a 32-byte SHA-256 digest over the flag and payload. Zero bytes pad the final frame.
 
 The decoder also accepts `YTAS0001`, which stores a raw file without a flag and hashes only the payload.
+
+For flag 3, the payload starts with its underlying type (one byte, 0–2), plaintext payload length (eight bytes, big-endian), a random 16-byte salt, and a random 8-byte nonce prefix. The AES-256 key is derived with PBKDF2-HMAC-SHA-256 and 600,000 iterations. The remaining bytes are AES-GCM chunks of up to 64 KiB of plaintext, each followed by a 16-byte authentication tag. Each chunk uses the prefix and its zero-based 32-bit big-endian index as its nonce, and authenticates the entire protected payload header as associated data. An empty payload has one authenticated zero-length chunk.
