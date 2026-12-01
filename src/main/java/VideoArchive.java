@@ -14,12 +14,32 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 
 final class VideoArchive {
-    private static final byte[] MAGIC = "YTAS0001".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] LEGACY_MAGIC = "YTAS0001".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] MAGIC = "YTAS0002".getBytes(StandardCharsets.US_ASCII);
     private static final int FRAME_SIDE = 256;
     private static final int FRAME_BYTES = FRAME_SIDE * FRAME_SIDE;
     private static final int DIGEST_BYTES = 32;
 
-    static void encode(Path input, Path video) throws IOException, InterruptedException {
+    enum Payload {
+        RAW(0), ZIP_FILE(1), ZIP_DIRECTORY(2);
+
+        private final int flag;
+
+        Payload(int flag) {
+            this.flag = flag;
+        }
+
+        static Payload fromFlag(int flag) throws IOException {
+            return switch (flag) {
+                case 0 -> RAW;
+                case 1 -> ZIP_FILE;
+                case 2 -> ZIP_DIRECTORY;
+                default -> throw new IOException("Unsupported archive flags: " + flag);
+            };
+        }
+    }
+
+    static void encode(Path input, Path video, Payload payload) throws IOException, InterruptedException {
         long size = Files.size(input);
         Process ffmpeg = start(
                 "-y", "-f", "rawvideo", "-pixel_format", "gray",
@@ -31,13 +51,15 @@ final class VideoArchive {
                          new BufferedOutputStream(ffmpeg.getOutputStream()))) {
                 MessageDigest digest = newDigest();
                 frames.write(MAGIC);
+                frames.writeByte(payload.flag);
+                digest.update((byte) payload.flag);
                 frames.writeLong(size);
                 transfer(file, frames, size, digest);
                 if (file.read() != -1) {
                     throw new IOException("Input grew while it was being encoded.");
                 }
                 frames.write(digest.digest());
-                frames.write(new byte[padding(size)]);
+                frames.write(new byte[padding(size, false)]);
             }
             await(ffmpeg);
         } finally {
@@ -45,42 +67,50 @@ final class VideoArchive {
         }
     }
 
-    static void decode(Path video, Path output) throws IOException, InterruptedException {
+    static Payload decode(Path video, Path output) throws IOException, InterruptedException {
         Process ffmpeg = start(
                 "-nostdin", "-xerror", "-i", video.toAbsolutePath().toString(), "-map", "0:v:0",
                 "-pix_fmt", "gray", "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1");
         try {
+            Payload payload;
             try (DataInputStream frames = new DataInputStream(
                          new BufferedInputStream(ffmpeg.getInputStream()));
                  OutputStream file = new BufferedOutputStream(Files.newOutputStream(output))) {
-                if (!Arrays.equals(MAGIC, frames.readNBytes(MAGIC.length))) {
+                byte[] magic = frames.readNBytes(MAGIC.length);
+                boolean legacy = Arrays.equals(LEGACY_MAGIC, magic);
+                if (!legacy && !Arrays.equals(MAGIC, magic)) {
                     throw new IOException("Video does not contain a supported YTasStorage archive.");
                 }
+                payload = legacy ? Payload.RAW : Payload.fromFlag(frames.readUnsignedByte());
                 long size = frames.readLong();
                 if (size < 0) {
                     throw new IOException("Invalid archive length.");
                 }
                 MessageDigest digest = newDigest();
+                if (!legacy) {
+                    digest.update((byte) payload.flag);
+                }
                 transfer(frames, file, size, digest);
                 byte[] expected = new byte[DIGEST_BYTES];
                 frames.readFully(expected);
                 if (!MessageDigest.isEqual(expected, digest.digest())) {
                     throw new IOException("Archive checksum does not match.");
                 }
-                byte[] padding = new byte[padding(size)];
+                byte[] padding = new byte[padding(size, legacy)];
                 frames.readFully(padding);
                 if (Arrays.mismatch(padding, new byte[padding.length]) >= 0 || frames.read() != -1) {
                     throw new IOException("Unexpected data after archive checksum.");
                 }
             }
             await(ffmpeg);
+            return payload;
         } finally {
             ffmpeg.destroyForcibly();
         }
     }
 
-    private static int padding(long size) {
-        long remainder = (size % FRAME_BYTES + MAGIC.length + Long.BYTES + DIGEST_BYTES) % FRAME_BYTES;
+    private static int padding(long size, boolean legacy) {
+        long remainder = (size % FRAME_BYTES + MAGIC.length + Long.BYTES + DIGEST_BYTES + (legacy ? 0 : 1)) % FRAME_BYTES;
         return (int) ((FRAME_BYTES - remainder) % FRAME_BYTES);
     }
 
