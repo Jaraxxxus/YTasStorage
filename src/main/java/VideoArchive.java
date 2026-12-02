@@ -21,9 +21,9 @@ final class VideoArchive {
     private static final int DIGEST_BYTES = 32;
 
     enum Payload {
-        RAW(0), ZIP_FILE(1), ZIP_DIRECTORY(2);
+        RAW(0), ZIP_FILE(1), ZIP_DIRECTORY(2), PROTECTED(3);
 
-        private final int flag;
+        final int flag;
 
         Payload(int flag) {
             this.flag = flag;
@@ -34,6 +34,7 @@ final class VideoArchive {
                 case 0 -> RAW;
                 case 1 -> ZIP_FILE;
                 case 2 -> ZIP_DIRECTORY;
+                case 3 -> PROTECTED;
                 default -> throw new IOException("Unsupported archive flags: " + flag);
             };
         }
