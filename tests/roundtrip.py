@@ -102,24 +102,6 @@ class VideoRoundTrip(unittest.TestCase):
                 if path.is_file():
                     self.assertEqual(recovered.read_bytes(), path.read_bytes())
 
-    def test_legacy_archive_can_still_be_read(self):
-        payload = b"version one data"
-        frame = b"YTAS0001" + len(payload).to_bytes(8, "big") + payload
-        frame += hashlib.sha256(payload).digest()
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            video, restored = root / "legacy.mkv", root / "restored"
-            subprocess.run(
-                ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pixel_format", "gray",
-                 "-video_size", "256x256", "-i", "pipe:0", "-c:v", "ffv1", str(video)],
-                input=frame.ljust(256 * 256, b"\0"), check=True, timeout=60,
-            )
-            subprocess.run(
-                ["java", "-jar", str(self.jar), "decode", str(video), str(restored)],
-                check=True, timeout=60,
-            )
-            self.assertEqual(restored.read_bytes(), payload)
-
     def test_protected_multiframe_file_requires_correct_password(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -110,7 +110,7 @@ public final class CreateVideo {
         if (type == VideoArchive.Payload.PROTECTED) {
             Path decrypted = staging.resolve("decrypted");
             try (OutputStream target = new BufferedOutputStream(Files.newOutputStream(decrypted))) {
-                type = decrypt(payload, target, passwordOption, header.version()).type();
+                type = decrypt(payload, target, passwordOption).type();
             }
             payload = decrypted;
         } else if (passwordOption != null) {
@@ -124,10 +124,10 @@ public final class CreateVideo {
         return restored;
     }
 
-    private static ProtectedPayload.Decoded decrypt(Path input, OutputStream output, String passwordOption, int version) throws IOException {
+    private static ProtectedPayload.Decoded decrypt(Path input, OutputStream output, String passwordOption) throws IOException {
         char[] password = readPassword(passwordOption);
         try {
-            return ProtectedPayload.decrypt(input, output, password, version == 3);
+            return ProtectedPayload.decrypt(input, output, password);
         } finally {
             Arrays.fill(password, '\0');
         }
@@ -150,7 +150,7 @@ public final class CreateVideo {
                     throw new IOException("This archive is not password-protected.");
                 }
                 ProtectedPayload.Decoded decoded = decrypt(
-                        encrypted, OutputStream.nullOutputStream(), passwordOption, header.version());
+                        encrypted, OutputStream.nullOutputStream(), passwordOption);
                 type = decoded.type();
                 metadata = decoded.metadata();
             } finally {
@@ -158,7 +158,7 @@ public final class CreateVideo {
             }
         }
 
-        System.out.println("Format: v" + header.version());
+        System.out.println("Format: v" + VideoArchive.VERSION);
         System.out.println("Password required: " + (protectedArchive ? "yes" : "no"));
         System.out.println("Stored payload: " + header.size() + " bytes");
         if (type != VideoArchive.Payload.PROTECTED) {
@@ -166,10 +166,7 @@ public final class CreateVideo {
         }
         if (metadata != null) {
             System.out.println("Original name: " + metadata.name().replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", "?"));
-        }
-        if (metadata != null || (!protectedArchive && type == VideoArchive.Payload.RAW)) {
-            long originalSize = metadata == null ? header.size() : metadata.size();
-            System.out.println("Original size: " + originalSize + " bytes");
+            System.out.println("Original size: " + metadata.size() + " bytes");
         }
     }
 
