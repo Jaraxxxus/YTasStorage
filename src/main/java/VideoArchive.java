@@ -14,9 +14,9 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 
 final class VideoArchive {
-    static final int VERSION = 3;
+    static final int VERSION = 1;
     private static final byte[] MAGIC =
-            String.format(java.util.Locale.ROOT, "YTAS%04d", VERSION).getBytes(StandardCharsets.US_ASCII);
+            String.format(java.util.Locale.ROOT, "YTASV%03d", VERSION).getBytes(StandardCharsets.US_ASCII);
     private static final int FRAME_SIDE = 256;
     private static final int FRAME_BYTES = FRAME_SIDE * FRAME_SIDE;
     private static final int DIGEST_BYTES = 32;

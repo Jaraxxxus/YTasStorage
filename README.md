@@ -56,7 +56,7 @@ The tests cover raw binary data in a video longer than one second, ZIP compressi
 
 ## Archive format
 
-Each 256 × 256 frame stores one byte per pixel in row-major order. The current format starts with the eight ASCII bytes `YTAS0003`, one flag byte, and an eight-byte big-endian signed payload length. The flag is 0 for a raw file, 1 for a zip containing a single member named `file`, 2 for a directory zip, or 3 for a password-protected payload.
+Each 256 × 256 frame stores one byte per pixel in row-major order. The current format starts with the eight ASCII bytes `YTASV001`, one flag byte, and an eight-byte big-endian signed payload length. The flag is 0 for a raw file, 1 for a zip containing a single member named `file`, 2 for a directory zip, or 3 for a password-protected payload.
 
 For flags 0–2, the header continues with the original name (a two-byte unsigned big-endian UTF-8 byte count followed by those bytes) and original size (eight signed big-endian bytes). The payload comes next, then a 32-byte SHA-256 digest over the flag, serialized metadata, and payload. Zero bytes pad the stream to a whole frame.
 

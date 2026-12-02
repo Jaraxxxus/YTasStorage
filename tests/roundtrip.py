@@ -59,7 +59,7 @@ class VideoRoundTrip(unittest.TestCase):
 
     def payload_flag(self, video):
         frame = self.first_frame(video)
-        self.assertEqual(frame[:8], b"YTAS0003")
+        self.assertEqual(frame[:8], b"YTASV001")
         return frame[8]
 
     def test_compressible_file_uses_zip(self):
