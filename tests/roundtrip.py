@@ -23,7 +23,11 @@ class VideoRoundTrip(unittest.TestCase):
             source.write_bytes(payload)
 
             cli = ["java", "-jar", str(self.jar)]
-            subprocess.run([*cli, "encode", str(source), str(video)], check=True, timeout=60)
+            encoded = subprocess.run(
+                [*cli, "encode", str(source), str(video)], capture_output=True, text=True, check=True, timeout=60,
+            )
+            self.assertEqual(encoded.stdout, "")
+            self.assertIn("Writing video: 1048576 / 1048576 bytes", encoded.stderr)
             probe = subprocess.run(
                 [
                     "ffprobe", "-v", "error", "-select_streams", "v:0",
@@ -55,7 +59,7 @@ class VideoRoundTrip(unittest.TestCase):
 
     def payload_flag(self, video):
         frame = self.first_frame(video)
-        self.assertEqual(frame[:8], b"YTAS0002")
+        self.assertEqual(frame[:8], b"YTAS0003")
         return frame[8]
 
     def test_compressible_file_uses_zip(self):
@@ -80,6 +84,13 @@ class VideoRoundTrip(unittest.TestCase):
             cli = ["java", "-jar", str(self.jar)]
             subprocess.run([*cli, "encode", str(source), str(video)], check=True, timeout=60)
             self.assertEqual(self.payload_flag(video), 2)
+            info = subprocess.run(
+                [*cli, "info", str(video)], capture_output=True, text=True, check=True, timeout=60,
+            )
+            self.assertIn("Type: directory", info.stdout)
+            self.assertIn("Original name: input", info.stdout)
+            self.assertIn("Original size: 262156 bytes", info.stdout)
+            self.assertIn("Password required: no", info.stdout)
             subprocess.run([*cli, "decode", str(video), str(restored)], check=True, timeout=60)
             self.assertEqual(
                 {path.relative_to(restored) for path in restored.rglob("*")},
@@ -126,6 +137,17 @@ class VideoRoundTrip(unittest.TestCase):
                 )
                 self.assertEqual(self.payload_flag(destination), 3)
             self.assertNotEqual(self.first_frame(video), self.first_frame(second))
+            public_info = subprocess.run(
+                [*cli, "info", str(video)], capture_output=True, text=True, check=True, timeout=60,
+            )
+            self.assertIn("Password required: yes", public_info.stdout)
+            self.assertNotIn("Original name:", public_info.stdout)
+            private_info = subprocess.run(
+                [*cli, "info", str(video), "--password-stdin"],
+                input=password, encoding="utf-8", capture_output=True, check=True, timeout=60,
+            )
+            self.assertIn("Original name: original", private_info.stdout)
+            self.assertIn("Original size: 1048576 bytes", private_info.stdout)
 
             missing = subprocess.run(
                 [*cli, "decode", str(video), str(restored)], stdin=subprocess.DEVNULL,

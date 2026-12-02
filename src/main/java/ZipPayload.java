@@ -29,11 +29,12 @@ final class ZipPayload {
         return compressed.size() + 128L < sample.length * 0.95;
     }
 
-    static void pack(Path input, Path archive, boolean directory) throws IOException {
+    static long pack(Path input, Path archive, boolean directory) throws IOException {
+        Progress progress = new Progress("Compressing", directory ? -1 : Files.size(input));
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(archive))) {
             if (!directory) {
-                addFile(zip, input, FILE_ENTRY);
-                return;
+                addFile(zip, input, FILE_ENTRY, progress);
+                return progress.finish();
             }
             Files.walkFileTree(input, new SimpleFileVisitor<Path>() {
                 @Override
@@ -52,11 +53,12 @@ final class ZipPayload {
                     if (!attrs.isRegularFile()) {
                         throw new IOException("Unsupported directory entry: " + path);
                     }
-                    addFile(zip, path, entryName(input, path));
+                    addFile(zip, path, entryName(input, path), progress);
                     return FileVisitResult.CONTINUE;
                 }
             });
         }
+        return progress.finish();
     }
 
     private static String entryName(Path root, Path path) throws IOException {
@@ -67,22 +69,24 @@ final class ZipPayload {
         return name;
     }
 
-    private static void addFile(ZipOutputStream zip, Path file, String name) throws IOException {
+    private static void addFile(ZipOutputStream zip, Path file, String name, Progress progress) throws IOException {
         zip.putNextEntry(new ZipEntry(name));
         try (InputStream input = Files.newInputStream(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-            input.transferTo(zip);
+            progress.copy(input, zip);
         }
         zip.closeEntry();
     }
 
     static void unpack(Path archive, Path output, boolean directory) throws IOException {
+        Progress progress = new Progress("Extracting", -1);
         try (ZipFile zip = new ZipFile(archive.toFile())) {
             if (!directory) {
                 ZipEntry file = zip.getEntry(FILE_ENTRY);
                 if (zip.size() != 1 || file == null || file.isDirectory()) {
                     throw new IOException("Invalid single-file ZIP payload.");
                 }
-                extract(zip, file, output);
+                extract(zip, file, output, progress);
+                progress.finish();
                 return;
             }
             Files.createDirectory(output);
@@ -99,15 +103,17 @@ final class ZipPayload {
                     Files.createDirectories(path);
                 } else {
                     Files.createDirectories(path.getParent());
-                    extract(zip, entry, path);
+                    extract(zip, entry, path, progress);
                 }
             }
         }
+        progress.finish();
     }
 
-    private static void extract(ZipFile zip, ZipEntry entry, Path path) throws IOException {
-        try (InputStream input = zip.getInputStream(entry)) {
-            Files.copy(input, path);
+    private static void extract(ZipFile zip, ZipEntry entry, Path path, Progress progress) throws IOException {
+        try (InputStream input = zip.getInputStream(entry);
+             OutputStream output = Files.newOutputStream(path, java.nio.file.StandardOpenOption.CREATE_NEW)) {
+            progress.copy(input, output);
         }
     }
 }
