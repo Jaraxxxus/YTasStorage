@@ -31,3 +31,24 @@ jobs:
         run: mvn --batch-mode --no-transfer-progress clean package
       - name: Run video round-trip tests
         run: python3 tests/roundtrip.py
+
+  docker:
+    name: Docker round-trip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build image
+        run: docker build -t ytasstorage:ci .
+      - name: Encode and decode a mounted file
+        run: |
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          head -c 1048576 /dev/urandom > "$scratch/input.bin"
+          app() {
+            docker run --rm --user "$(id -u):$(id -g)" -v "$scratch:/data" ytasstorage:ci "$@"
+          }
+          app encode input.bin archive.mkv
+          app info archive.mkv
+          app decode archive.mkv restored.bin
+          cmp "$scratch/input.bin" "$scratch/restored.bin"

@@ -21,6 +21,19 @@ For a single file, the encoder tests the first 64 KiB with DEFLATE. It tries ZIP
 
 The format requires the original pixel values. Uploading to YouTube or transcoding to a lossy codec can destroy the payload. The historical `test.mov` predates this archive format.
 
+## Run with Docker
+
+Build the image from the repo and mount the folder with your files at `/data`. Paths passed to the app are relative to that folder. On Linux, pass your user and group IDs so output files are written as your user.
+
+```sh
+docker build -t ytasstorage .
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" ytasstorage encode input.zip archive.mkv
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" ytasstorage info archive.mkv
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" ytasstorage decode archive.mkv restored.zip
+```
+
+Add `-it` to `docker run` for interactive password entry. For `--password-stdin`, use `-i` and pass the password on standard input.
+
 ## Archive info
 
 ```sh
