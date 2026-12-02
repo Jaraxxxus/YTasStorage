@@ -1,5 +1,7 @@
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayInputStream;
+import java.io.SequenceInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -25,9 +27,10 @@ final class ProtectedPayload {
     private static final long MAX_BYTES = CHUNK_BYTES * (1L << 32);
     private static final int PBKDF2_ITERATIONS = 600_000;
 
-    static void encrypt(Path input, Path output, VideoArchive.Payload type, char[] password)
+    static void encrypt(Path input, Path output, VideoArchive.Payload type, char[] password, ArchiveMetadata metadata)
             throws IOException {
-        long size = Files.size(input);
+        byte[] fields = metadata.serialize();
+        long size = Math.addExact(Files.size(input), fields.length);
         checkSize(size);
         SecureRandom random = new SecureRandom();
         byte[] salt = new byte[SALT_BYTES];
@@ -37,16 +40,19 @@ final class ProtectedPayload {
         byte[] header = ByteBuffer.allocate(HEADER_BYTES).put((byte) type.flag).putLong(size)
                 .put(salt).put(noncePrefix).array();
 
-        try (DataInputStream source = openInput(input);
+        try (DataInputStream source = new DataInputStream(new SequenceInputStream(
+                     new ByteArrayInputStream(fields), new BufferedInputStream(Files.newInputStream(input))));
              OutputStream target = openOutput(output)) {
             target.write(header);
-            transform(source, target, Cipher.ENCRYPT_MODE, password, salt, noncePrefix, header, size);
+            transform(source, target, Cipher.ENCRYPT_MODE, password, salt, noncePrefix, header, size, false);
         } catch (GeneralSecurityException e) {
             throw new IOException("Could not encrypt archive.", e);
         }
     }
 
-    static VideoArchive.Payload decrypt(Path input, Path output, char[] password) throws IOException {
+    record Decoded(VideoArchive.Payload type, ArchiveMetadata metadata) {}
+
+    static Decoded decrypt(Path input, OutputStream output, char[] password, boolean hasMetadata) throws IOException {
         try (DataInputStream source = openInput(input)) {
             byte[] header = new byte[HEADER_BYTES];
             source.readFully(header);
@@ -65,10 +71,9 @@ final class ProtectedPayload {
             byte[] noncePrefix = new byte[NONCE_PREFIX_BYTES];
             fields.get(salt).get(noncePrefix);
 
-            try (OutputStream target = openOutput(output)) {
-                transform(source, target, Cipher.DECRYPT_MODE, password, salt, noncePrefix, header, size);
-            }
-            return type;
+            ArchiveMetadata metadata = transform(source, output, Cipher.DECRYPT_MODE, password,
+                    salt, noncePrefix, header, size, hasMetadata);
+            return new Decoded(type, metadata);
         } catch (AEADBadTagException e) {
             throw new IOException("Incorrect password or damaged protected archive.", e);
         } catch (GeneralSecurityException e) {
@@ -76,12 +81,14 @@ final class ProtectedPayload {
         }
     }
 
-    private static void transform(DataInputStream source, OutputStream target, int mode, char[] password,
-                                  byte[] salt, byte[] noncePrefix, byte[] header, long remaining)
+    private static ArchiveMetadata transform(DataInputStream source, OutputStream target, int mode, char[] password,
+                                  byte[] salt, byte[] noncePrefix, byte[] header, long remaining, boolean readMetadata)
             throws IOException, GeneralSecurityException {
         SecretKeySpec key = deriveKey(password, salt);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         byte[] buffer = new byte[CHUNK_BYTES + TAG_BYTES];
+        Progress progress = new Progress(mode == Cipher.ENCRYPT_MODE ? "Encrypting" : "Decrypting", remaining);
+        ArchiveMetadata metadata = null;
         int index = 0;
         do {
             int dataBytes = (int) Math.min(remaining, CHUNK_BYTES);
@@ -91,12 +98,22 @@ final class ProtectedPayload {
                     .put(noncePrefix).putInt(index++).array();
             cipher.init(mode, key, new GCMParameterSpec(TAG_BYTES * Byte.SIZE, nonce));
             cipher.updateAAD(header);
-            target.write(cipher.doFinal(buffer, 0, inputBytes));
+            byte[] transformed = cipher.doFinal(buffer, 0, inputBytes);
+            if (readMetadata && metadata == null) {
+                ByteArrayInputStream firstChunk = new ByteArrayInputStream(transformed);
+                metadata = ArchiveMetadata.read(new DataInputStream(firstChunk));
+                firstChunk.transferTo(target);
+            } else {
+                target.write(transformed);
+            }
             remaining -= dataBytes;
+            progress.advance(dataBytes);
         } while (remaining > 0);
         if (source.read() != -1) {
             throw new IOException("Unexpected data after protected payload.");
         }
+        progress.finish();
+        return metadata;
     }
 
     private static SecretKeySpec deriveKey(char[] password, byte[] salt) throws GeneralSecurityException {
