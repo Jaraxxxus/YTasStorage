@@ -14,9 +14,9 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 
 final class VideoArchive {
-    private static final byte[] LEGACY_MAGIC = "YTAS0001".getBytes(StandardCharsets.US_ASCII);
-    private static final byte[] PREVIOUS_MAGIC = "YTAS0002".getBytes(StandardCharsets.US_ASCII);
-    private static final byte[] MAGIC = "YTAS0003".getBytes(StandardCharsets.US_ASCII);
+    static final int VERSION = 1;
+    private static final byte[] MAGIC =
+            String.format(java.util.Locale.ROOT, "YTASV%03d", VERSION).getBytes(StandardCharsets.US_ASCII);
     private static final int FRAME_SIDE = 256;
     private static final int FRAME_BYTES = FRAME_SIDE * FRAME_SIDE;
     private static final int DIGEST_BYTES = 32;
@@ -41,7 +41,7 @@ final class VideoArchive {
         }
     }
 
-    record Header(int version, Payload payload, long size, ArchiveMetadata metadata) {}
+    record Header(Payload payload, long size, ArchiveMetadata metadata) {}
 
     static void encode(Path input, Path video, Payload payload, ArchiveMetadata metadata) throws IOException, InterruptedException {
         long size = Files.size(input);
@@ -66,7 +66,7 @@ final class VideoArchive {
                     throw new IOException("Input grew while it was being encoded.");
                 }
                 frames.write(digest.digest());
-                frames.write(new byte[padding(size, 3, fields.length)]);
+                frames.write(new byte[padding(size, fields.length)]);
             }
             await(ffmpeg);
         } finally {
@@ -101,9 +101,7 @@ final class VideoArchive {
                  OutputStream file = new BufferedOutputStream(Files.newOutputStream(output))) {
                 header = readHeader(frames);
                 MessageDigest digest = newDigest();
-                if (header.version != 1) {
-                    digest.update((byte) header.payload.flag);
-                }
+                digest.update((byte) header.payload.flag);
                 byte[] fields = header.metadata == null ? new byte[0] : header.metadata.serialize();
                 digest.update(fields);
                 transfer(frames, file, header.size, digest, "Reading video");
@@ -112,7 +110,7 @@ final class VideoArchive {
                 if (!MessageDigest.isEqual(expected, digest.digest())) {
                     throw new IOException("Archive checksum does not match.");
                 }
-                byte[] padding = new byte[padding(header.size, header.version, fields.length)];
+                byte[] padding = new byte[padding(header.size, fields.length)];
                 frames.readFully(padding);
                 if (Arrays.mismatch(padding, new byte[padding.length]) >= 0 || frames.read() != -1) {
                     throw new IOException("Unexpected data after archive checksum.");
@@ -137,27 +135,20 @@ final class VideoArchive {
 
     private static Header readHeader(DataInputStream input) throws IOException {
         byte[] magic = input.readNBytes(MAGIC.length);
-        int version;
-        if (Arrays.equals(MAGIC, magic)) {
-            version = 3;
-        } else if (Arrays.equals(PREVIOUS_MAGIC, magic)) {
-            version = 2;
-        } else if (Arrays.equals(LEGACY_MAGIC, magic)) {
-            version = 1;
-        } else {
+        if (!Arrays.equals(MAGIC, magic)) {
             throw new IOException("Video does not contain a supported YTasStorage archive.");
         }
-        Payload payload = version == 1 ? Payload.RAW : Payload.fromFlag(input.readUnsignedByte());
+        Payload payload = Payload.fromFlag(input.readUnsignedByte());
         long size = input.readLong();
         if (size < 0) {
             throw new IOException("Invalid archive length.");
         }
-        ArchiveMetadata metadata = version == 3 && payload != Payload.PROTECTED ? ArchiveMetadata.read(input) : null;
-        return new Header(version, payload, size, metadata);
+        ArchiveMetadata metadata = payload != Payload.PROTECTED ? ArchiveMetadata.read(input) : null;
+        return new Header(payload, size, metadata);
     }
 
-    private static int padding(long size, int version, int metadataBytes) {
-        long headerBytes = MAGIC.length + Long.BYTES + (version == 1 ? 0 : 1) + metadataBytes;
+    private static int padding(long size, int metadataBytes) {
+        long headerBytes = MAGIC.length + 1 + Long.BYTES + metadataBytes;
         return (int) ((FRAME_BYTES - (size % FRAME_BYTES + headerBytes + DIGEST_BYTES) % FRAME_BYTES) % FRAME_BYTES);
     }
 

@@ -44,7 +44,7 @@ final class ProtectedPayload {
                      new ByteArrayInputStream(fields), new BufferedInputStream(Files.newInputStream(input))));
              OutputStream target = openOutput(output)) {
             target.write(header);
-            transform(source, target, Cipher.ENCRYPT_MODE, password, salt, noncePrefix, header, size, false);
+            transform(source, target, Cipher.ENCRYPT_MODE, password, salt, noncePrefix, header, size);
         } catch (GeneralSecurityException e) {
             throw new IOException("Could not encrypt archive.", e);
         }
@@ -52,7 +52,7 @@ final class ProtectedPayload {
 
     record Decoded(VideoArchive.Payload type, ArchiveMetadata metadata) {}
 
-    static Decoded decrypt(Path input, OutputStream output, char[] password, boolean hasMetadata) throws IOException {
+    static Decoded decrypt(Path input, OutputStream output, char[] password) throws IOException {
         try (DataInputStream source = openInput(input)) {
             byte[] header = new byte[HEADER_BYTES];
             source.readFully(header);
@@ -72,7 +72,7 @@ final class ProtectedPayload {
             fields.get(salt).get(noncePrefix);
 
             ArchiveMetadata metadata = transform(source, output, Cipher.DECRYPT_MODE, password,
-                    salt, noncePrefix, header, size, hasMetadata);
+                    salt, noncePrefix, header, size);
             return new Decoded(type, metadata);
         } catch (AEADBadTagException e) {
             throw new IOException("Incorrect password or damaged protected archive.", e);
@@ -82,7 +82,7 @@ final class ProtectedPayload {
     }
 
     private static ArchiveMetadata transform(DataInputStream source, OutputStream target, int mode, char[] password,
-                                  byte[] salt, byte[] noncePrefix, byte[] header, long remaining, boolean readMetadata)
+                                  byte[] salt, byte[] noncePrefix, byte[] header, long remaining)
             throws IOException, GeneralSecurityException {
         SecretKeySpec key = deriveKey(password, salt);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -99,7 +99,7 @@ final class ProtectedPayload {
             cipher.init(mode, key, new GCMParameterSpec(TAG_BYTES * Byte.SIZE, nonce));
             cipher.updateAAD(header);
             byte[] transformed = cipher.doFinal(buffer, 0, inputBytes);
-            if (readMetadata && metadata == null) {
+            if (mode == Cipher.DECRYPT_MODE && metadata == null) {
                 ByteArrayInputStream firstChunk = new ByteArrayInputStream(transformed);
                 metadata = ArchiveMetadata.read(new DataInputStream(firstChunk));
                 firstChunk.transferTo(target);
