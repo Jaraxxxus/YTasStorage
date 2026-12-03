@@ -19,7 +19,7 @@ Choose an output path that does not already exist. Directory inputs are always p
 
 For a single file, the encoder tests the first 64 KiB with DEFLATE. It tries ZIP if the sample, allowing 128 bytes for ZIP overhead, shrinks by at least 5%. It keeps the ZIP only if the complete archive is smaller than the original. ZIP packing and unpacking use temporary disk space beside the output.
 
-The format requires the original pixel values. Uploading to YouTube or transcoding to a lossy codec can destroy the payload. The historical `test.mov` predates this archive format.
+The format requires the original pixel values. Uploading to YouTube or transcoding to a lossy codec can destroy the payload.
 
 ## Run with Docker
 
