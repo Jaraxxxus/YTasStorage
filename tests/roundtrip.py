@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import random
 import subprocess
@@ -180,6 +181,24 @@ class VideoRoundTrip(unittest.TestCase):
                     else:
                         self.assertEqual(restored.read_bytes(), b"")
 
+    def test_configured_color_grid_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "frames.properties"
+            config.write_text("squareSize=12\ncolorStep=20\n", encoding="ascii")
+            env = dict(os.environ, YTAS_FRAME_CONFIG=str(config))
+            source, video, restored = (root / name for name in ("input.bin", "video.mkv", "restored.bin"))
+            payload = random.Random(9).randbytes(64 * 1024 + 1)
+            source.write_bytes(payload)
+            cli = ["java", "-jar", str(self.jar)]
+            subprocess.run([*cli, "encode", str(source), str(video)], env=env, check=True, timeout=60)
+            info = subprocess.run(
+                [*cli, "info", str(video)], env=env, capture_output=True, text=True, check=True, timeout=60,
+            )
+            self.assertIn("Original size: 65537 bytes", info.stdout)
+            subprocess.run([*cli, "decode", str(video), str(restored)], env=env, check=True, timeout=60)
+            self.assertTrue(restored.read_bytes() == payload)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -188,6 +207,7 @@ if __name__ == "__main__":
         default=Path(__file__).resolve().parents[1] / "target" / "ytasstorage-1.0-SNAPSHOT.jar",
     )
     args = parser.parse_args()
+    os.environ.pop("YTAS_FRAME_CONFIG", None)
     VideoRoundTrip.jar = args.jar.resolve()
     if not VideoRoundTrip.jar.is_file():
         parser.error(f"JAR not found: {VideoRoundTrip.jar}. Run mvn package first.")
