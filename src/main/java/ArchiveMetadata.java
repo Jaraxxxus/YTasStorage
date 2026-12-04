@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 
 record ArchiveMetadata(String name, long size) {
     private static final int MAX_NAME_BYTES = 4096;
+    static final int MAX_HEADER_BYTES = Short.BYTES + MAX_NAME_BYTES + Long.BYTES;
 
     byte[] serialize() throws IOException {
         byte[] encodedName = name.getBytes(StandardCharsets.UTF_8);

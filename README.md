@@ -19,7 +19,7 @@ Choose an output path that does not already exist. Directory inputs are always p
 
 For a single file, the encoder tests the first 64 KiB with DEFLATE. It tries ZIP if the sample, allowing 128 bytes for ZIP overhead, shrinks by at least 5%. It keeps the ZIP only if the complete archive is smaller than the original. ZIP packing and unpacking use temporary disk space beside the output.
 
-The format requires the original pixel values. Uploading to YouTube or transcoding to a lossy codec can destroy the payload. The historical `test.mov` predates this archive format.
+By default, each pixel needs to retain its exact value. Lossy transcoding can corrupt the archive.
 
 ## Run with Docker
 
@@ -41,7 +41,7 @@ java -jar target/ytasstorage-1.0-SNAPSHOT.jar info archive.mkv
 java -jar target/ytasstorage-1.0-SNAPSHOT.jar info private.mkv --password
 ```
 
-New archives store the original name and size. For a directory, the original size is the sum of its file contents. The default `info` reads the first frame and reports what is in the header. To see the name, type, and original size of a protected archive, pass `--password` or `--password-stdin`. This stages the encrypted payload, checks it with the supplied password, and discards the decrypted contents.
+New archives store the original name and size. For a directory, the original size is the sum of its file contents. The default `info` reads the opening frames and reports what is in the header. To see the name, type, and original size of a protected archive, pass `--password` or `--password-stdin`. This stages the encrypted payload, checks it with the supplied password, and discards the decrypted contents.
 
 Encoding and decoding report progress on stderr. `info` prints the archive details on stdout.
 
@@ -56,6 +56,24 @@ java -jar target/ytasstorage-1.0-SNAPSHOT.jar decode private.mkv restored-direct
 
 For automation, add `--password-stdin` and supply one UTF-8 line on standard input. A wrong password or damaged archive leaves no restored file or directory. Protection is applied after ZIP compression. It conceals file contents and directory entries. The video still reveals its stored size and that it is password-protected. Protected operations may stage unencrypted data in a temporary directory beside the output.
 
+## Color squares
+
+Set `YTAS_FRAME_CONFIG` to a properties file when encoding a color video. If the variable is unset, the encoder uses grayscale. The decoder and `info` detect the layout from the video.
+
+```sh
+YTAS_FRAME_CONFIG=config/color-frames.properties \
+  java -jar target/ytasstorage-1.0-SNAPSHOT.jar encode input.bin archive.mkv
+java -jar target/ytasstorage-1.0-SNAPSHOT.jar decode archive.mkv restored.bin
+```
+
+`squareSize` accepts multiples of four from 8 to 32. `colorStep` accepts integers from 2 to 64. The included config starts with 16 × 16 squares and a step of 8. Color frames use 1280 × 720 pixels. The decoder ignores each square's outer quarter on each side and picks the closest channel levels from its center. A square holds as many whole bits as the palette allows (15 at step 8). Squares read left to right and top to bottom. The palette varies blue first, then green, then red. The opening row of the first frame uses fixed 16 × 16 black and white squares. It stores a four-byte marker (`YCL1`), one byte for the size, one for the RGB step, and a four-byte CRC-32 of those six bytes, most significant bit first. Data in the first frame starts at the next full row of configured squares.
+
+To compare settings after lossy transcoding, run the experiment with Python and NumPy installed. It reports how many squares changed, the size of each resulting video, and whether the restored bytes match. The ffmpeg build needs the encoders for whichever codecs you select.
+
+```sh
+python3 tests/color_experiment.py --squares 16 --steps 8 16 20 --codecs h264 vp9 av1 --heights 720 480
+```
+
 ## Integration test
 
 With Python 3.9 or newer and `ffprobe` on your PATH, run:
@@ -69,7 +87,7 @@ The tests cover raw binary data in a video longer than one second, ZIP compressi
 
 ## Archive format
 
-Each 256 × 256 frame stores one byte per pixel in row-major order. The current format starts with the eight ASCII bytes `YTASV001`, one flag byte, and an eight-byte big-endian signed payload length. The flag is 0 for a raw file, 1 for a zip containing a single member named `file`, 2 for a directory zip, or 3 for a password-protected payload.
+In the default grayscale layout, each 256 × 256 frame stores one byte per pixel in row-major order. The current format starts with the eight ASCII bytes `YTASV001`, one flag byte, and an eight-byte big-endian signed payload length. The flag is 0 for a raw file, 1 for a zip containing a single member named `file`, 2 for a directory zip, or 3 for a password-protected payload.
 
 For flags 0–2, the header continues with the original name (a two-byte unsigned big-endian UTF-8 byte count followed by those bytes) and original size (eight signed big-endian bytes). The payload comes next, then a 32-byte SHA-256 digest over the flag, serialized metadata, and payload. Zero bytes pad the stream to a whole frame.
 
