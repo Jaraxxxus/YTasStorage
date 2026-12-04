@@ -41,7 +41,7 @@ java -jar target/ytasstorage-1.0-SNAPSHOT.jar info archive.mkv
 java -jar target/ytasstorage-1.0-SNAPSHOT.jar info private.mkv --password
 ```
 
-New archives store the original name and size. For a directory, the original size is the sum of its file contents. The default `info` reads the first frame and reports what is in the header. To see the name, type, and original size of a protected archive, pass `--password` or `--password-stdin`. This stages the encrypted payload, checks it with the supplied password, and discards the decrypted contents.
+New archives store the original name and size. For a directory, the original size is the sum of its file contents. The default `info` reads the opening frames and reports what is in the header. To see the name, type, and original size of a protected archive, pass `--password` or `--password-stdin`. This stages the encrypted payload, checks it with the supplied password, and discards the decrypted contents.
 
 Encoding and decoding report progress on stderr. `info` prints the archive details on stdout.
 
@@ -58,15 +58,15 @@ For automation, add `--password-stdin` and supply one UTF-8 line on standard inp
 
 ## Color squares
 
-Set `YTAS_FRAME_CONFIG` to a properties file when encoding, decoding, or inspecting a color video. Use the same settings for all three commands. If the variable is unset, the grayscale format is used.
+Set `YTAS_FRAME_CONFIG` to a properties file when encoding a color video. If the variable is unset, the encoder uses grayscale. The decoder and `info` detect the layout from the video.
 
 ```sh
-export YTAS_FRAME_CONFIG=config/color-frames.properties
-java -jar target/ytasstorage-1.0-SNAPSHOT.jar encode input.bin archive.mkv
+YTAS_FRAME_CONFIG=config/color-frames.properties \
+  java -jar target/ytasstorage-1.0-SNAPSHOT.jar encode input.bin archive.mkv
 java -jar target/ytasstorage-1.0-SNAPSHOT.jar decode archive.mkv restored.bin
 ```
 
-`squareSize` accepts multiples of four from 8 to 32. `colorStep` accepts integers from 2 to 64. The included config starts with 16 × 16 squares and a step of 8. Color frames use 1280 × 720 pixels. The decoder ignores each square's outer quarter on each side and picks the closest channel levels from its center. A square holds as many whole bits as the palette allows (15 at step 8). Squares read left to right and top to bottom. The palette varies blue first, then green, then red. The grid settings are kept separately from the video.
+`squareSize` accepts multiples of four from 8 to 32. `colorStep` accepts integers from 2 to 64. The included config starts with 16 × 16 squares and a step of 8. Color frames use 1280 × 720 pixels. The decoder ignores each square's outer quarter on each side and picks the closest channel levels from its center. A square holds as many whole bits as the palette allows (15 at step 8). Squares read left to right and top to bottom. The palette varies blue first, then green, then red. The opening row of the first frame uses fixed 16 × 16 black and white squares. It stores a four-byte marker (`YCL1`), one byte for the size, one for the RGB step, and a four-byte CRC-32 of those six bytes, most significant bit first. Data in the first frame starts at the next full row of configured squares.
 
 To compare settings after lossy transcoding, run the experiment with Python and NumPy installed. It reports how many squares changed, the size of each resulting video, and whether the restored bytes match. The ffmpeg build needs the encoders for whichever codecs you select.
 

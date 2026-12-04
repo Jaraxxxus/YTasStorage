@@ -46,7 +46,6 @@ final class VideoArchive {
 
     static void encode(Path input, Path video, Payload payload, ArchiveMetadata metadata) throws IOException, InterruptedException {
         ColorFrames colors = ColorFrames.configured();
-        int frameBytes = colors == null ? FRAME_BYTES : colors.frameBytes();
         long size = Files.size(input);
         byte[] fields = metadata == null ? new byte[0] : metadata.serialize();
         Process ffmpeg = start(
@@ -69,7 +68,7 @@ final class VideoArchive {
                     throw new IOException("Input grew while it was being encoded.");
                 }
                 frames.write(digest.digest());
-                frames.write(new byte[padding(size, fields.length, frameBytes)]);
+                frames.write(new byte[padding(size, fields.length, colors)]);
             }
             await(ffmpeg);
         } finally {
@@ -78,9 +77,12 @@ final class VideoArchive {
     }
 
     static Header inspect(Path video) throws IOException, InterruptedException {
-        ColorFrames colors = ColorFrames.configured();
-        int frameBytes = colors == null ? FRAME_BYTES : colors.frameBytes();
-        int framesNeeded = (ArchiveMetadata.MAX_HEADER_BYTES + FIXED_HEADER_BYTES + frameBytes - 1) / frameBytes;
+        ColorFrames colors = detectColors(video);
+        int framesNeeded = 1;
+        if (colors != null) {
+            int remainingHeader = Math.max(0, ArchiveMetadata.MAX_HEADER_BYTES + FIXED_HEADER_BYTES - colors.firstFrameBytes());
+            framesNeeded += (remainingHeader + colors.frameBytes() - 1) / colors.frameBytes();
+        }
         Process ffmpeg = startReader(video, colors, framesNeeded);
         try {
             Header header;
@@ -96,8 +98,7 @@ final class VideoArchive {
     }
 
     static Header decode(Path video, Path output) throws IOException, InterruptedException {
-        ColorFrames colors = ColorFrames.configured();
-        int frameBytes = colors == null ? FRAME_BYTES : colors.frameBytes();
+        ColorFrames colors = detectColors(video);
         Process ffmpeg = startReader(video, colors, 0);
         try {
             Header header;
@@ -114,7 +115,7 @@ final class VideoArchive {
                 if (!MessageDigest.isEqual(expected, digest.digest())) {
                     throw new IOException("Archive checksum does not match.");
                 }
-                byte[] padding = new byte[padding(header.size, fields.length, frameBytes)];
+                byte[] padding = new byte[padding(header.size, fields.length, colors)];
                 frames.readFully(padding);
                 if (Arrays.mismatch(padding, new byte[padding.length]) >= 0 || frames.read() != -1) {
                     throw new IOException("Unexpected data after archive checksum.");
@@ -137,6 +138,26 @@ final class VideoArchive {
         return new DataInputStream(new BufferedInputStream(colors == null ? input : colors.reader(input)));
     }
 
+    private static ColorFrames detectColors(Path video) throws IOException, InterruptedException {
+        Process ffmpeg = start("-nostdin", "-xerror", "-i", video.toAbsolutePath().toString(), "-map", "0:v:0",
+                "-frames:v", "1", "-vf", colorScale() + ",crop=" + ColorFrames.WIDTH + ":" + ColorFrames.HEADER_HEIGHT + ":0:0",
+                "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1");
+        try {
+            byte[] strip;
+            try (InputStream stream = ffmpeg.getInputStream()) {
+                strip = stream.readNBytes(ColorFrames.WIDTH * ColorFrames.HEADER_HEIGHT);
+            }
+            await(ffmpeg);
+            return ColorFrames.readHeader(strip);
+        } finally {
+            ffmpeg.destroyForcibly();
+        }
+    }
+
+    private static String colorScale() {
+        return "scale=" + ColorFrames.WIDTH + ":" + ColorFrames.HEIGHT + ":flags=neighbor";
+    }
+
     private static Process startReader(Path video, ColorFrames colors, int frameLimit) throws IOException {
         var arguments = new java.util.ArrayList<>(java.util.List.of(
                 "-nostdin", "-xerror", "-i", video.toAbsolutePath().toString(), "-map", "0:v:0"));
@@ -144,8 +165,7 @@ final class VideoArchive {
             arguments.addAll(java.util.List.of("-frames:v", Integer.toString(frameLimit)));
         }
         if (colors != null) {
-            arguments.addAll(java.util.List.of("-vf",
-                    "scale=" + ColorFrames.WIDTH + ":" + ColorFrames.HEIGHT + ":flags=neighbor"));
+            arguments.addAll(java.util.List.of("-vf", colorScale()));
         }
         arguments.addAll(java.util.List.of("-pix_fmt", colors == null ? "gray" : "rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"));
         return start(arguments.toArray(String[]::new));
@@ -165,9 +185,15 @@ final class VideoArchive {
         return new Header(payload, size, metadata);
     }
 
-    private static int padding(long size, int metadataBytes, int frameBytes) {
-        long headerBytes = FIXED_HEADER_BYTES + metadataBytes;
-        return (int) ((frameBytes - (size % frameBytes + headerBytes + DIGEST_BYTES) % frameBytes) % frameBytes);
+    private static int padding(long size, int metadataBytes, ColorFrames colors) {
+        int frameBytes = colors == null ? FRAME_BYTES : colors.frameBytes();
+        int firstFrameBytes = colors == null ? FRAME_BYTES : colors.firstFrameBytes();
+        int overhead = FIXED_HEADER_BYTES + metadataBytes + DIGEST_BYTES;
+        if (size <= firstFrameBytes - overhead) {
+            return (int) (firstFrameBytes - overhead - size);
+        }
+        long remainder = Math.floorMod(size % frameBytes + overhead - firstFrameBytes, frameBytes);
+        return (int) ((frameBytes - remainder) % frameBytes);
     }
 
     private static void transfer(InputStream source, OutputStream target, long remaining,

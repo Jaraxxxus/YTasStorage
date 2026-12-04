@@ -181,22 +181,46 @@ class VideoRoundTrip(unittest.TestCase):
                     else:
                         self.assertEqual(restored.read_bytes(), b"")
 
-    def test_configured_color_grid_round_trip(self):
+    def test_color_grid_is_read_without_config(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config = root / "frames.properties"
             config.write_text("squareSize=12\ncolorStep=20\n", encoding="ascii")
-            env = dict(os.environ, YTAS_FRAME_CONFIG=str(config))
+            encode_env = dict(os.environ, YTAS_FRAME_CONFIG=str(config))
             source, video, restored = (root / name for name in ("input.bin", "video.mkv", "restored.bin"))
             payload = random.Random(9).randbytes(64 * 1024 + 1)
             source.write_bytes(payload)
             cli = ["java", "-jar", str(self.jar)]
-            subprocess.run([*cli, "encode", str(source), str(video)], env=env, check=True, timeout=60)
+            subprocess.run([*cli, "encode", str(source), str(video)], env=encode_env, check=True, timeout=60)
+            config.unlink()
             info = subprocess.run(
-                [*cli, "info", str(video)], env=env, capture_output=True, text=True, check=True, timeout=60,
+                [*cli, "info", str(video)], capture_output=True, text=True, check=True, timeout=60,
             )
             self.assertIn("Original size: 65537 bytes", info.stdout)
-            subprocess.run([*cli, "decode", str(video), str(restored)], env=env, check=True, timeout=60)
+            subprocess.run([*cli, "decode", str(video), str(restored)], env=encode_env, check=True, timeout=60)
+            self.assertTrue(restored.read_bytes() == payload)
+
+    def test_color_header_survives_resized_h264_video(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "frames.properties"
+            config.write_text("squareSize=16\ncolorStep=48\n", encoding="ascii")
+            source, video, transcoded, restored = (
+                root / name for name in ("input.bin", "video.mkv", "small.mp4", "restored.bin")
+            )
+            payload = random.Random(42).randbytes(12 * 1024)
+            source.write_bytes(payload)
+            cli = ["java", "-jar", str(self.jar)]
+            subprocess.run(
+                [*cli, "encode", str(source), str(video)], env=dict(os.environ, YTAS_FRAME_CONFIG=str(config)),
+                check=True, timeout=60,
+            )
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-i", str(video), "-vf", "scale=-2:480",
+                 "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p", str(transcoded)],
+                check=True, timeout=60,
+            )
+            subprocess.run([*cli, "decode", str(transcoded), str(restored)], check=True, timeout=60)
             self.assertTrue(restored.read_bytes() == payload)
 
 

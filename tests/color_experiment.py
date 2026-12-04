@@ -13,6 +13,7 @@ import numpy as np
 
 WIDTH = 1280
 HEIGHT = 720
+HEADER_HEIGHT = 16
 CODECS = {
     "h264": ("libx264", "-crf", "23", "-preset", "fast"),
     "vp9": ("libvpx-vp9", "-crf", "30", "-b:v", "0", "-deadline", "realtime"),
@@ -38,12 +39,14 @@ def cell_colors(video, square, step):
 def compare(root, jar, square, step, codecs, heights, data):
     config = root / "frames.properties"
     config.write_text(f"squareSize={square}\ncolorStep={step}\n", encoding="ascii")
-    env = dict(os.environ, YTAS_FRAME_CONFIG=str(config))
+    read_env = dict(os.environ)
+    read_env.pop("YTAS_FRAME_CONFIG", None)
+    encode_env = dict(read_env, YTAS_FRAME_CONFIG=str(config))
     cli = ["java", "-jar", str(jar)]
     source, master, restored = (root / name for name in ("input.bin", "archive.mkv", "restored.bin"))
     source.write_bytes(data)
     subprocess.run(
-        [*cli, "encode", str(source), str(master)], env=env, check=True, capture_output=True, timeout=120,
+        [*cli, "encode", str(source), str(master)], env=encode_env, check=True, capture_output=True, timeout=120,
     )
     original = cell_colors(master, square, step)
     for codec, height in itertools.product(codecs, heights):
@@ -53,14 +56,18 @@ def compare(root, jar, square, step, codecs, heights, data):
             *CODECS[codec][1:], "-threads", "4", "-pix_fmt", "yuv420p", str(video),
         ], check=True, timeout=120)
         actual = cell_colors(video, square, step)
-        errors = (np.count_nonzero(np.any(original != actual, axis=-1))
-                  if actual.shape == original.shape else "frame-count-mismatch")
+        header_rows = (HEADER_HEIGHT + square - 1) // square
+        errors = "frame-count-mismatch"
+        if actual.shape == original.shape:
+            wrong = np.any(original != actual, axis=-1)
+            wrong[0, :header_rows] = False
+            errors = np.count_nonzero(wrong)
         restored.unlink(missing_ok=True)
         decode = subprocess.run(
-            [*cli, "decode", str(video), str(restored)], env=env, capture_output=True, timeout=120,
+            [*cli, "decode", str(video), str(restored)], env=read_env, capture_output=True, timeout=120,
         )
         exact = decode.returncode == 0 and restored.read_bytes() == data
-        total = original.size // 3
+        total = original.size // 3 - header_rows * (WIDTH // square)
         print(f"{square},{step},{codec},{height},{errors},{total},{video.stat().st_size},{exact}", flush=True)
 
 

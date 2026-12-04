@@ -2,14 +2,20 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.zip.CRC32;
 
 final class ColorFrames {
     static final int WIDTH = 1280;
     static final int HEIGHT = 720;
+    static final int HEADER_HEIGHT = 16;
+    private static final int HEADER_MAGIC = 0x59434c31; // YCL1
+    private static final int HEADER_BYTES = Integer.BYTES + 2 + Integer.BYTES;
     private static final int RGB_BYTES = WIDTH * HEIGHT * 3;
 
     private final int square;
@@ -18,7 +24,9 @@ final class ColorFrames {
     private final int bits;
     private final int mask;
     private final int frameBytes;
-    private final int symbols;
+    private final int columns;
+    private final int firstDataRow;
+    private final int firstFrameBytes;
 
     private ColorFrames(int square, int step) {
         this.square = square;
@@ -26,9 +34,10 @@ final class ColorFrames {
         levels = 255 / step + 1;
         bits = 31 - Integer.numberOfLeadingZeros(levels * levels * levels);
         mask = (1 << bits) - 1;
-        frameBytes = (WIDTH / square) * (HEIGHT / square) * bits / Byte.SIZE;
-        // The final symbol can contain fewer data bits when the frame ends on a byte boundary.
-        symbols = (frameBytes * Byte.SIZE + bits - 1) / bits;
+        columns = WIDTH / square;
+        firstDataRow = (HEADER_HEIGHT + square - 1) / square;
+        frameBytes = columns * (HEIGHT / square) * bits / Byte.SIZE;
+        firstFrameBytes = columns * (HEIGHT / square - firstDataRow) * bits / Byte.SIZE;
     }
 
     static ColorFrames configured() throws IOException {
@@ -43,24 +52,87 @@ final class ColorFrames {
         try {
             int square = Integer.parseInt(properties.getProperty("squareSize", "").strip());
             int step = Integer.parseInt(properties.getProperty("colorStep", "").strip());
-            if (square >= 8 && square <= 32 && square % 4 == 0 && step >= 2 && step <= 64) {
-                return new ColorFrames(square, step);
-            }
+            return validate(square, step);
         } catch (NumberFormatException ignored) {
             // Report the valid ranges for missing and malformed values too.
         }
         throw new IOException("Frame config needs squareSize (8–32, multiple of 4) and colorStep (2–64).");
     }
 
+    private static ColorFrames validate(int square, int step) throws IOException {
+        if (square < 8 || square > 32 || square % 4 != 0 || step < 2 || step > 64) {
+            throw new IOException("Frame settings need squareSize (8–32, multiple of 4) and colorStep (2–64).");
+        }
+        return new ColorFrames(square, step);
+    }
+
+    static ColorFrames readHeader(byte[] strip) throws IOException {
+        if (strip.length != WIDTH * HEADER_HEIGHT) {
+            return null;
+        }
+        byte[] header = new byte[HEADER_BYTES];
+        int margin = HEADER_HEIGHT / 4;
+        for (int bit = 0; bit < header.length * Byte.SIZE; bit++) {
+            int sum = 0;
+            for (int y = margin; y < HEADER_HEIGHT - margin; y++) {
+                int start = y * WIDTH + bit * HEADER_HEIGHT + margin;
+                for (int x = start; x < start + HEADER_HEIGHT - 2 * margin; x++) {
+                    sum += Byte.toUnsignedInt(strip[x]);
+                }
+            }
+            int value = sum >= 128 * margin * margin * 4 ? 1 : 0;
+            int index = bit / Byte.SIZE;
+            header[index] = (byte) ((header[index] << 1) | value);
+        }
+        ByteBuffer fields = ByteBuffer.wrap(header);
+        if (fields.getInt() != HEADER_MAGIC) {
+            return null;
+        }
+        int square = Byte.toUnsignedInt(fields.get());
+        int step = Byte.toUnsignedInt(fields.get());
+        if (fields.getInt() != headerChecksum(header)) {
+            throw new IOException("Color frame header checksum does not match.");
+        }
+        return validate(square, step);
+    }
+
+    private void writeHeader(byte[] rgb) {
+        byte[] header = new byte[HEADER_BYTES];
+        ByteBuffer.wrap(header).putInt(HEADER_MAGIC).put((byte) square).put((byte) step)
+                .putInt(headerChecksum(header));
+        for (int bit = 0; bit < header.length * Byte.SIZE; bit++) {
+            int value = (header[bit / Byte.SIZE] >>> (7 - bit % Byte.SIZE)) & 1;
+            for (int y = 0; y < HEADER_HEIGHT; y++) {
+                int start = (y * WIDTH + bit * HEADER_HEIGHT) * 3;
+                Arrays.fill(rgb, start, start + HEADER_HEIGHT * 3, (byte) (value * 255));
+            }
+        }
+    }
+
+    private static int headerChecksum(byte[] header) {
+        CRC32 checksum = new CRC32();
+        checksum.update(header, 0, HEADER_BYTES - Integer.BYTES);
+        return (int) checksum.getValue();
+    }
+
     int frameBytes() {
         return frameBytes;
     }
 
-    private void render(byte[] bytes, byte[] rgb) {
+    int firstFrameBytes() {
+        return firstFrameBytes;
+    }
+
+    private int symbolCount(byte[] bytes) {
+        return (bytes.length * Byte.SIZE + bits - 1) / bits;
+    }
+
+    private void render(byte[] bytes, byte[] rgb, boolean firstFrame) {
         int buffer = 0;
         int available = 0;
         int offset = 0;
-        int columns = WIDTH / square;
+        int rowOffset = firstFrame ? firstDataRow : 0;
+        int symbols = symbolCount(bytes);
         for (int i = 0; i < symbols; i++) {
             while (available < bits) {
                 int next = offset < bytes.length ? Byte.toUnsignedInt(bytes[offset++]) : 0;
@@ -73,7 +145,7 @@ final class ColorFrames {
             byte green = (byte) (value / levels % levels * step);
             byte blue = (byte) (value % levels * step);
             int x = i % columns * square;
-            int y = i / columns * square;
+            int y = (i / columns + rowOffset) * square;
             for (int row = 0; row < square; row++) {
                 int start = ((y + row) * WIDTH + x) * 3;
                 for (int position = start; position < start + square * 3; position += 3) {
@@ -85,17 +157,18 @@ final class ColorFrames {
         }
     }
 
-    private void sample(byte[] rgb, byte[] bytes) {
+    private void sample(byte[] rgb, byte[] bytes, boolean firstFrame) {
         int buffer = 0;
         int available = 0;
         int offset = 0;
-        int columns = WIDTH / square;
+        int rowOffset = firstFrame ? firstDataRow : 0;
         int margin = square / 4;
         int center = square - 2 * margin;
         int quantum = center * center * step;
+        int symbols = symbolCount(bytes);
         for (int i = 0; i < symbols; i++) {
             int x = i % columns * square + margin;
-            int y = i / columns * square + margin;
+            int y = (i / columns + rowOffset) * square + margin;
             int red = 0;
             int green = 0;
             int blue = 0;
@@ -125,7 +198,8 @@ final class ColorFrames {
 
     OutputStream writer(OutputStream output) {
         return new OutputStream() {
-            private final byte[] bytes = new byte[frameBytes];
+            private byte[] bytes = new byte[firstFrameBytes];
+            private boolean firstFrame = true;
             private final byte[] rgb = new byte[RGB_BYTES];
             private int used;
 
@@ -153,8 +227,16 @@ final class ColorFrames {
             }
 
             private void writeFrame() throws IOException {
-                render(bytes, rgb);
+                render(bytes, rgb, firstFrame);
+                if (firstFrame) {
+                    writeHeader(rgb);
+                }
                 output.write(rgb);
+                if (firstFrame) {
+                    Arrays.fill(rgb, (byte) 0);
+                    bytes = new byte[frameBytes];
+                    firstFrame = false;
+                }
                 used = 0;
             }
 
@@ -167,7 +249,8 @@ final class ColorFrames {
 
     InputStream reader(InputStream input) {
         return new InputStream() {
-            private final byte[] bytes = new byte[frameBytes];
+            private byte[] bytes = new byte[firstFrameBytes];
+            private boolean firstFrame = true;
             private final byte[] rgb = new byte[RGB_BYTES];
             private int position = bytes.length;
 
@@ -202,7 +285,11 @@ final class ColorFrames {
                 if (count != rgb.length) {
                     throw new EOFException("Incomplete color frame.");
                 }
-                sample(rgb, bytes);
+                if (!firstFrame && bytes.length != frameBytes) {
+                    bytes = new byte[frameBytes];
+                }
+                sample(rgb, bytes, firstFrame);
+                firstFrame = false;
                 position = 0;
                 return true;
             }
